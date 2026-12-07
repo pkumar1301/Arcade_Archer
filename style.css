@@ -310,3 +310,10 @@ button:disabled{opacity:.45;cursor:default}
 #menuBoards,#menuFeedback{background:#182c26;color:#fbf3d5;border:1px solid #f0cc8177;padding:7px 13px}
 #menuBoards:hover,#menuFeedback:hover,#mapButton:hover{background:#22402f}
 #profileStats{white-space:pre-line}
+.acct-hint{margin:2px 0 6px;color:#9fc3cf;font-size:12px}
+.acct-links{margin:0 0 6px;display:flex;gap:14px;flex-wrap:wrap}
+.acct-links button,.linkish{margin:0;padding:0;background:none;border:0;box-shadow:none;color:#edc478;font:600 12px system-ui,sans-serif;letter-spacing:0;text-transform:none;text-decoration:underline;cursor:pointer;border-radius:0}
+.acct-links button:hover,.linkish:hover{background:none;color:#fff2bf}
+.email-ask{padding:8px 10px;border:1px dashed #edc47877;border-radius:8px;background:#edc4780d}
+#pwBox summary{cursor:pointer;color:#9fc3cf;font-size:12px}
+#acctEmail{min-width:220px}

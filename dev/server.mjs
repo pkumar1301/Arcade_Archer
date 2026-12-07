@@ -1,7 +1,8 @@
 // Local test server: serves the game and the /api functions the way Vercel does, backed by a local
 // redis-server through a small Upstash-style REST bridge. Not deployed (see .vercelignore).
 //   redis-server --port 6390 --daemonize yes
-//   SESSION_SECRET=dev-secret-1234567890 ADMIN_KEY=dev-admin-key-1 node dev/server.mjs
+//   SESSION_SECRET=dev-secret-1234567890 ADMIN_KEY=dev-admin-key-1 MAIL_DEV_LOG=1 node dev/server.mjs
+// With MAIL_DEV_LOG=1, email codes are printed and listed at /__dev/outbox instead of being sent.
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
@@ -49,6 +50,10 @@ process.env.KV_REST_API_TOKEN = 'local';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.json': 'application/json', '.hdr': 'application/octet-stream', '.svg': 'image/svg+xml' };
 http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
+  if (url.pathname === '/__dev/outbox') { // codes "sent" with MAIL_DEV_LOG=1
+    const { devOutbox } = await import(pathToFileURL(path.join(ROOT, 'api', '_mail.js')).href);
+    res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify(devOutbox));
+  }
   if (url.pathname.startsWith('/api/')) {
     const file = path.join(ROOT, 'api', url.pathname.slice(5).replace(/[^a-z0-9_-]/gi, '') + '.js');
     if (!fs.existsSync(file)) { res.statusCode = 404; return res.end('{}'); }

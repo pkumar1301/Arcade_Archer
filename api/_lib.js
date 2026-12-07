@@ -85,6 +85,7 @@ function sign(text) {
   if (SECRET.length < 16) throw new HttpError(503, 'Online features are not set up yet.');
   return crypto.createHmac('sha256', SECRET).update(text).digest('base64url');
 }
+export const hmac = text => sign(text);
 export function makeToken(key) {
   const payload = Buffer.from(key).toString('base64url') + '.' + (Math.floor(Date.now() / 1000) + 90 * 86400);
   return payload + '.' + sign(payload);
@@ -97,6 +98,16 @@ export function auth(req) {
   const good = Buffer.from(sign(payload)), given = Buffer.from(parts[2]);
   if (good.length !== given.length || !crypto.timingSafeEqual(good, given) || +parts[1] < Date.now() / 1000) throw new HttpError(401, 'Please sign in again.');
   return Buffer.from(parts[0], 'base64url').toString();
+}
+
+export function cleanEmail(email) {
+  const e = String(email || '').trim().toLowerCase();
+  return e.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) ? e : null;
+}
+export function maskEmail(e) {
+  if (!e) return null;
+  const [u, d] = e.split('@');
+  return u.slice(0, 2) + '•••@' + d;
 }
 
 // ---------- Leaderboard periods (UTC) ----------

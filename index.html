@@ -105,8 +105,18 @@
 <div class="weapon" id="tripleCard" hidden><img src="art/sprites/weapon_triple.png" alt=""><strong>TRIPLE SHOT</strong><span>Spread of 3 · Q to swap</span></div>
 </div>
 <div class="profile" aria-label="Player account">
-<form id="acctForm" class="profile-row"><span id="acctOut" class="profile-row"><input id="acctName" maxlength="18" placeholder="Avatar name" autocomplete="username" aria-label="Avatar name"><input id="acctPass" type="password" maxlength="100" placeholder="Password" autocomplete="current-password" aria-label="Password"><button type="submit" class="ghost">Sign in</button><button type="button" id="acctSignup" class="ghost">Create account</button></span></form>
-<div id="acctIn" class="profile-row" hidden><span>Signed in as <b id="acctLabel"></b> · progress saves online</span><button type="button" id="acctSignout" class="ghost">Sign out</button></div>
+<div id="acctOut">
+<form id="acctForm" class="profile-row"><input id="acctName" maxlength="18" placeholder="Avatar name" autocomplete="username" aria-label="Avatar name"><input id="acctPass" type="password" maxlength="100" placeholder="Password" autocomplete="current-password" aria-label="Password"><input id="acctEmail" type="email" maxlength="254" placeholder="Email (optional)" autocomplete="email" aria-label="Email, optional" hidden><button type="submit" id="acctSubmit" class="ghost">Sign in</button></form>
+<form id="codeForm" class="profile-row" hidden><input id="codeEmail" type="email" maxlength="254" placeholder="Your email" autocomplete="email" aria-label="Email"><input id="codeInput" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code from the email" hidden><button type="submit" id="codeSubmit" class="ghost">Email me a code</button></form>
+<p id="acctHint" class="acct-hint"></p>
+<p id="acctLinks" class="acct-links"></p>
+</div>
+<div id="acctIn" hidden>
+<div class="profile-row"><span>Signed in as <b id="acctLabel"></b> · progress saves online</span><button type="button" id="acctSignout" class="ghost">Sign out</button></div>
+<form id="emailForm" class="profile-row email-ask" hidden><span id="emailAskText"></span><input id="emailNew" type="email" maxlength="254" placeholder="Email" autocomplete="email" aria-label="Email"><input id="emailCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" aria-label="Code from the email" hidden><button type="submit" id="emailSubmit" class="ghost">Send code</button><button type="button" id="emailLater" class="linkish">Not now</button></form>
+<p id="acctEmailLine" class="acct-hint"></p>
+<details id="pwBox"><summary id="pwSummary">Change password</summary><form id="pwForm" class="profile-row"><input id="pwNew" type="password" maxlength="100" placeholder="New password (6+ characters)" autocomplete="new-password" aria-label="New password"><button type="submit" class="ghost">Save password</button></form></details>
+</div>
 <p id="profileStats"></p><p id="menuCoins"></p><p id="profileNote" aria-live="polite"></p>
 </div>
 <div class="settings"><label>Difficulty <select id="difficulty"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select></label><span id="difficultyBlurb"></span></div>

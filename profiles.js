@@ -118,7 +118,7 @@ function persist() {
   if (tester) return writeLocal(TESTER_KEY, saveOf(tester));
   if (!account) return false;
   account.dirty = true;
-  writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: true });
+  writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: true, meta });
   clearTimeout(pushTimer);
   pushTimer = setTimeout(push, 1500);
   return true;
@@ -131,7 +131,7 @@ async function push(keepalive = false) {
     await api('save', { method: 'PUT', body: { save: saveOf(account.profile) }, keepalive });
     if (account && JSON.stringify(saveOf(account.profile)) === sent) {
       account.dirty = false;
-      writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: false });
+      writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: false, meta });
     }
   } catch (err) {
     if (err.status === 401) expire();
@@ -193,6 +193,7 @@ function render() {
   ui.acctIn.hidden = !(account || tester);
   ui.acctLabel.textContent = tester ? 'Tester (local only)' : account?.name || '';
   ui.acctSignout.hidden = !!tester;
+  renderAccount();
   if (!p) {
     ui.profileStats.textContent = 'Playing as a guest: progress lasts until you close this tab. Create an account to save it and join the leaderboards.';
     return;
@@ -220,41 +221,164 @@ function expire() {
   render(); onChange(null);
   flash('Your sign-in expired. Sign in again to keep saving online.', 10000);
 }
-function signedIn(name, profile, dirty = false) {
-  account = { name, profile, dirty };
-  writeLocal(ACCOUNT_KEY, { name, save: saveOf(profile), dirty });
+// ---------- Account panel ----------
+// Signed out: three modes. 'signin' (name + password), 'signup' (name + password and/or email),
+// 'code' (email -> 6-digit code; used for code sign-in, forgotten passwords and email-only sign-ups).
+let mode = 'signin', codeStep = null; // codeStep: { email, signup } once a code has been sent
+let meta = { email: null, hasPassword: true }, linkStep = null; // signed in: recovery email and password state
+const PROMPT_KEY = 'jungleSoldier.emailPromptLater';
+
+function setMode(m) {
+  mode = m; codeStep = null;
+  ui.codeInput.value = ''; ui.acctHint.textContent = '';
+  renderAccount();
+  (m === 'code' ? ui.codeEmail : ui.acctName).focus();
+}
+function link(text, fn) { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.onclick = fn; return b; }
+function renderAccount() {
+  // signed out
+  ui.acctForm.hidden = mode === 'code';
+  ui.codeForm.hidden = mode !== 'code';
+  ui.acctEmail.hidden = mode !== 'signup';
+  ui.acctPass.placeholder = mode === 'signup' ? 'Password (or skip and use email)' : 'Password';
+  ui.acctPass.autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
+  ui.acctSubmit.textContent = mode === 'signup' ? 'Create account' : 'Sign in';
+  ui.codeEmail.hidden = !!codeStep; ui.codeInput.hidden = !codeStep;
+  ui.codeSubmit.textContent = codeStep ? (codeStep.signup ? 'Create account' : 'Sign in') : 'Email me a code';
+  if (mode === 'signup' && !ui.acctHint.textContent) ui.acctHint.textContent = 'Add an email to recover your account if you forget your password, or skip the password and sign in with emailed codes.';
+  ui.acctLinks.replaceChildren(...(
+    mode === 'signin' ? [link('New here? Create an account', () => setMode('signup')), link('Forgot password? Email me a code', () => setMode('code'))]
+    : mode === 'signup' ? [link('Already have an account? Sign in', () => setMode('signin'))]
+    : [codeStep ? link('Send a new code', () => { codeStep = null; ui.codeInput.value = ''; renderAccount(); }) : null,
+       link('Sign in with a password', () => setMode('signin')), link('Create an account', () => setMode('signup'))].filter(Boolean)));
+  // signed in
+  if (!account) return;
+  const later = readLocal(PROMPT_KEY) === account.name;
+  ui.emailForm.hidden = !!meta.email || (later && !linkStep);
+  ui.emailAskText.textContent = linkStep ? 'We sent a code to ' + linkStep.masked + '. Enter it to finish.'
+    : meta.hasPassword ? 'Add an email so you can get back in if you forget your password.' : 'Add an email to sign in with codes.';
+  ui.emailNew.hidden = !!linkStep; ui.emailCode.hidden = !linkStep;
+  ui.emailSubmit.textContent = linkStep ? 'Verify' : 'Send code';
+  ui.emailLater.hidden = !!linkStep;
+  ui.acctEmailLine.textContent = meta.email ? 'Recovery email: ' + meta.email + ' · you can also sign in with an emailed code.'
+    : later ? 'No recovery email. ' : '';
+  if (!meta.email && later) ui.acctEmailLine.append(link('Add one', () => { writeLocal(PROMPT_KEY, null); renderAccount(); }));
+  ui.pwSummary.textContent = meta.hasPassword ? 'Change password' : 'Set a password (optional)';
+}
+const busy = (form, on) => form.querySelectorAll('button,input').forEach(el => { el.disabled = on; });
+
+function signedIn(r, profile, dirty = false) {
+  account = { name: r.name, profile, dirty };
+  meta = { email: r.email || null, hasPassword: r.hasPassword !== false };
+  linkStep = null;
+  writeLocal(ACCOUNT_KEY, { name: r.name, save: saveOf(profile), dirty, meta });
+  ui.acctPass.value = ''; ui.codeInput.value = ''; codeStep = null; mode = 'signin';
   render(); onChange(profile);
   if (dirty) push();
 }
-async function signIn(action) {
-  const name = ui.acctName.value.trim(), password = ui.acctPass.value;
-  if (!name || !password) { flash('Enter an avatar name and a password.'); return; }
-  ui.acctForm.querySelectorAll('button').forEach(b => { b.disabled = true; });
+// A brand-new account starts from what the guest earned this session.
+function newAccountProfile(name) {
+  const guest = Object.keys(guestProgress).length ? guestProgress : null;
+  return fromSave(name, { settings: { difficulty: ui.difficulty.value } }, guest);
+}
+function returningProfile(r) {
+  const cached = readLocal(ACCOUNT_KEY); // changes made here that never reached the server win
+  return cached?.dirty && String(cached.name).toLowerCase() === r.name.toLowerCase()
+    ? [fromSave(r.name, cached.save), true] : [fromSave(r.name, r.save), false];
+}
+
+async function submitAccount(e) {
+  e.preventDefault();
+  const name = ui.acctName.value.trim(), password = ui.acctPass.value, email = ui.acctEmail.value.trim();
+  if (mode === 'signin' && (!name || !password)) { flash('Enter your avatar name and password.'); return; }
+  if (mode === 'signup' && !name) { flash('Pick an avatar name.'); return; }
+  if (mode === 'signup' && !password && !email) { flash('Choose a password, or give an email to sign in with codes.'); return; }
+  busy(ui.acctForm, true);
   try {
-    const r = await api('account', { method: 'POST', body: { action, name, password }, auth: false });
-    setToken(r.token);
-    ui.acctPass.value = '';
-    if (action === 'signup') {
-      // A guest who has been playing keeps what they earned this session.
-      const guest = Object.keys(guestProgress).length ? guestProgress : null;
-      const p = fromSave(r.name, { settings: { difficulty: ui.difficulty.value } }, guest);
-      signedIn(r.name, p, true);
-      flash('Account created. Your progress now saves online.');
-    } else {
-      const cached = readLocal(ACCOUNT_KEY); // changes made here that never reached the server win
-      if (cached?.dirty && String(cached.name).toLowerCase() === r.name.toLowerCase()) signedIn(r.name, fromSave(r.name, cached.save), true);
-      else signedIn(r.name, fromSave(r.name, r.save));
+    if (mode === 'signin') {
+      const r = await api('account', { method: 'POST', body: { action: 'login', name, password }, auth: false });
+      setToken(r.token);
+      const [p, dirty] = returningProfile(r);
+      signedIn(r, p, dirty);
       flash('Welcome back, ' + r.name + '.');
+    } else {
+      const r = await api('account', { method: 'POST', body: { action: 'signup', name, password, email }, auth: false });
+      if (r.codeSent) { // email-only account: finish with the code
+        mode = 'code'; codeStep = { email, signup: true };
+        ui.codeEmail.value = email; ui.acctHint.textContent = 'We sent a 6-digit code to ' + r.email + '. Enter it to create ' + name + '. Check spam too.';
+        renderAccount(); ui.codeInput.focus();
+        return;
+      }
+      setToken(r.token);
+      signedIn(r, newAccountProfile(r.name), true);
+      if (email && r.emailSent) { linkStep = { email, masked: r.email || email }; renderAccount(); ui.emailCode.focus(); }
+      flash(r.emailError ? 'Account created. ' + r.emailError : 'Account created. Your progress now saves online.', 8000);
+      ui.acctEmail.value = '';
     }
   } catch (err) {
-    flash(err.message || 'Could not reach the server. Check your connection.');
-  } finally {
-    ui.acctForm.querySelectorAll('button').forEach(b => { b.disabled = false; });
-  }
+    flash(err.message || 'Could not reach the server. Check your connection.', 8000);
+  } finally { busy(ui.acctForm, false); }
+}
+async function submitCode(e) {
+  e.preventDefault();
+  busy(ui.codeForm, true);
+  try {
+    if (!codeStep) {
+      const email = ui.codeEmail.value.trim();
+      if (!email) { flash('Enter the email linked to your avatar.'); return; }
+      const r = await api('account', { method: 'POST', body: { action: 'code-send', email }, auth: false });
+      codeStep = { email, signup: false };
+      ui.acctHint.textContent = r.message;
+      renderAccount(); ui.codeInput.focus();
+      return;
+    }
+    const r = await api('account', { method: 'POST', body: { action: 'code-verify', email: codeStep.email, code: ui.codeInput.value }, auth: false });
+    setToken(r.token);
+    const wasSignup = codeStep.signup;
+    if (wasSignup) { signedIn(r, newAccountProfile(r.name), true); flash('Account created. Next time, sign in with an emailed code.', 8000); }
+    else {
+      const [p, dirty] = returningProfile(r);
+      signedIn(r, p, dirty);
+      flash('Welcome back, ' + r.name + '.' + (r.hasPassword ? ' Forgot your password? Set a new one below.' : ''), 8000);
+      if (r.hasPassword) ui.pwBox.open = true;
+    }
+  } catch (err) {
+    flash(err.message || 'Could not reach the server. Check your connection.', 8000);
+  } finally { busy(ui.codeForm, false); }
+}
+async function submitEmail(e) {
+  e.preventDefault();
+  busy(ui.emailForm, true);
+  try {
+    if (!linkStep) {
+      const email = ui.emailNew.value.trim();
+      if (!email) { flash('Enter an email address.'); return; }
+      const r = await api('account', { method: 'POST', body: { action: 'email-add', email } });
+      linkStep = { email, masked: r.email };
+      renderAccount(); ui.emailCode.focus();
+      return;
+    }
+    const r = await api('account', { method: 'POST', body: { action: 'code-verify', email: linkStep.email, code: ui.emailCode.value } });
+    meta.email = r.email; linkStep = null; ui.emailNew.value = ''; ui.emailCode.value = '';
+    writeLocal(ACCOUNT_KEY, { ...readLocal(ACCOUNT_KEY), meta });
+    renderAccount();
+    flash('Email added. You can now sign in with a code if you forget your password.', 8000);
+  } catch (err) {
+    if (err.status === 401) expire(); else flash(err.message, 8000);
+  } finally { busy(ui.emailForm, false); }
+}
+async function submitPassword(e) {
+  e.preventDefault();
+  try {
+    await api('account', { method: 'POST', body: { action: 'password', password: ui.pwNew.value } });
+    meta.hasPassword = true; ui.pwNew.value = ''; ui.pwBox.open = false;
+    writeLocal(ACCOUNT_KEY, { ...readLocal(ACCOUNT_KEY), meta });
+    renderAccount(); flash('Password saved.');
+  } catch (err) { if (err.status === 401) expire(); else flash(err.message, 8000); }
 }
 async function signOut() {
   await push();
-  account = null; setToken(null); writeLocal(ACCOUNT_KEY, null);
+  account = null; linkStep = null; setToken(null); writeLocal(ACCOUNT_KEY, null);
   for (const d of Object.keys(guestProgress)) delete guestProgress[d];
   render(); onChange(null);
   flash('Signed out.');
@@ -280,20 +404,30 @@ export function initProfiles(uiRefs, changed) {
   const cached = readLocal(ACCOUNT_KEY);
   if (cached?.name && getToken()) {
     account = { name: cached.name, profile: fromSave(cached.name, cached.save), dirty: !!cached.dirty };
+    meta = cached.meta || meta;
+    api('account', { method: 'POST', body: { action: 'me' } }).then(r => {
+      if (!account) return;
+      meta = { email: r.email, hasPassword: r.hasPassword };
+      writeLocal(ACCOUNT_KEY, { ...readLocal(ACCOUNT_KEY), meta });
+      renderAccount();
+    }).catch(() => {});
     // Bring in the server copy unless this browser has changes the server has not seen yet.
     if (account.dirty) push();
     else api('save').then(r => {
       if (!account || account.dirty || !r?.save) return;
       account.profile = fromSave(account.name, r.save);
-      writeLocal(ACCOUNT_KEY, { name: account.name, save: r.save, dirty: false });
+      writeLocal(ACCOUNT_KEY, { name: account.name, save: r.save, dirty: false, meta });
       render(); onChange(account.profile);
     }).catch(err => { if (err.status === 401) expire(); });
   }
   render();
   onChange(activeProfile());
 
-  ui.acctForm.addEventListener('submit', e => { e.preventDefault(); signIn('login'); });
-  ui.acctSignup.addEventListener('click', () => signIn('signup'));
+  ui.acctForm.addEventListener('submit', submitAccount);
+  ui.codeForm.addEventListener('submit', submitCode);
+  ui.emailForm.addEventListener('submit', submitEmail);
+  ui.emailLater.addEventListener('click', () => { writeLocal(PROMPT_KEY, account?.name); renderAccount(); });
+  ui.pwForm.addEventListener('submit', submitPassword);
   ui.acctSignout.addEventListener('click', signOut);
   addEventListener('pagehide', () => push(true));
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') push(true); });
