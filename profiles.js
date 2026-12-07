@@ -1,10 +1,10 @@
-// V7: player profiles without email.
-// Profiles live in this browser (localStorage). A "save code" moves a profile
-// to another browser or device: copy it on one, paste it on the other.
-// Everything storage-related is in this file so a cloud backend (e.g. Supabase
-// anonymous sign-in) can replace load()/persist() later without touching game.js.
+// Player accounts: an avatar name and password. The save lives on the server (/api/save) so it follows
+// the player to any browser; this browser keeps a copy so the game opens instantly and survives a flaky
+// connection. Guests play without saving. Tester mode (?unlock=all) uses a separate local profile that
+// never syncs or posts scores.
+import { api, getToken, setToken } from './online.js';
 
-const KEY = 'jungleSoldier.save.v1';
+const ACCOUNT_KEY = 'jungleSoldier.account.v2', TESTER_KEY = 'jungleSoldier.tester.v2';
 const DIFFS = ['easy', 'medium', 'hard'];
 // V14: Forest campaign progress, kept per difficulty: unlocked levels, best stars
 // and best score per level, banked coins and unlocked weapons. Level 6 is the boss.
@@ -60,7 +60,8 @@ export function progressFor(difficulty) {
   return (p.progress && p.progress[d]) || ensureProgress(p)[d];
 }
 // Records a cleared level. Returns true for a new best (stars or score) on that level.
-export function saveProgress() { if (activeProfile()) persist(); render(); } // V15: Quartermaster purchases and loadout changes
+export function saveProgress() { if (activeProfile()) persist(); render(); }
+let lastSubmit = null; // the most recent leaderboard submission, for the results screen // V15: Quartermaster purchases and loadout changes
 export function recordLevel({ difficulty, level, score = 0, stars = 0, time = null, coins = 0, weapon = null }) {
   const pr = progressFor(difficulty);
   const prev = pr.levels[level] || { stars: 0, score: 0, time: null };
@@ -72,40 +73,88 @@ export function recordLevel({ difficulty, level, score = 0, stars = 0, time = nu
   if (level === LEVEL_COUNT) { pr.finished = true; pr.ng = true; } // beating the Overmind unlocks New Game+
   if (activeProfile()) persist();
   render();
+  submitScore({ difficulty, level, score, time });
   return better;
 }
-let store = { activeId: null, profiles: {} };
-let ui, onChange;
 
-function load() {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed.profiles === 'object') store = parsed;
-      for (const p of Object.values(store.profiles)) ensureProgress(p); // V14: older saves gain campaign progress
-    }
-  } catch { /* private window or blocked storage: play without saving */ }
-}
-function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify(store)); return true; }
-  catch { return false; }
-}
+let account = null;  // { name, profile, dirty } while signed in
+let tester = null;   // the local Tester profile while tester mode is on
+let ui, onChange, pushTimer = null;
+
 function blankProfile(name) {
-  const id = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   return {
-    id, name, created: new Date().toISOString(),
+    id: 'p-' + name.toLowerCase(), name, created: new Date().toISOString(),
     settings: { difficulty: 'medium' },
     stats: { runs: 0, wins: 0, totalCoins: 0, best: {} }
   };
 }
-function cleanName(name) {
-  return String(name || '').replace(/[^\p{L}\p{N} _\-.]/gu, '').trim().slice(0, 18);
+// Builds a profile from a stored save, cleaning every field.
+function fromSave(name, save, fallbackProgress) {
+  const p = blankProfile(name);
+  const st = save?.settings || {};
+  p.settings = { ...st, difficulty: DIFFS.includes(st.difficulty) ? st.difficulty : 'medium' };
+  const s = save?.stats || {};
+  p.stats = {
+    runs: +s.runs || 0, wins: +s.wins || 0, totalCoins: +s.totalCoins || 0,
+    best: Object.fromEntries(DIFFS.filter(d => s.best?.[d]).map(d => [d, {
+      distance: +s.best[d].distance || 0, score: +s.best[d].score || 0, cleared: !!s.best[d].cleared,
+      time: s.best[d].time == null ? null : +s.best[d].time, stars: Math.max(0, Math.min(3, Math.floor(+s.best[d].stars || 0)))
+    }]))
+  };
+  const src = save?.progress || fallbackProgress;
+  if (src) p.progress = Object.fromEntries(DIFFS.map(d => [d, cleanProgress(src[d])]));
+  ensureProgress(p);
+  return p;
+}
+const saveOf = p => ({ settings: p.settings, stats: p.stats, progress: p.progress });
+
+function readLocal(key) { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } }
+function writeLocal(key, value) {
+  try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, JSON.stringify(value)); return true; }
+  catch { return false; }
+}
+
+function persist() {
+  if (tester) return writeLocal(TESTER_KEY, saveOf(tester));
+  if (!account) return false;
+  account.dirty = true;
+  writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: true });
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(push, 1500);
+  return true;
+}
+async function push(keepalive = false) {
+  clearTimeout(pushTimer);
+  if (!account || !account.dirty || !getToken()) return;
+  const sent = JSON.stringify(saveOf(account.profile));
+  try {
+    await api('save', { method: 'PUT', body: { save: saveOf(account.profile) }, keepalive });
+    if (account && JSON.stringify(saveOf(account.profile)) === sent) {
+      account.dirty = false;
+      writeLocal(ACCOUNT_KEY, { name: account.name, save: saveOf(account.profile), dirty: false });
+    }
+  } catch (err) {
+    if (err.status === 401) expire();
+    else { clearTimeout(pushTimer); pushTimer = setTimeout(push, 15000); } // offline: retry later, the local copy is safe
+  }
+}
+function submitScore({ difficulty, level, score, time }) {
+  lastSubmit = null;
+  if (!account || tester || !getToken() || time == null) return;
+  const mine = lastSubmit = { level, difficulty };
+  api('score', { method: 'POST', body: { difficulty, level, score, time } }).then(r => {
+    if (lastSubmit !== mine || !r?.rank || !ui.resultsBest || ui.results.hidden) return;
+    const bits = [];
+    if (r.rank.week) bits.push('#' + r.rank.week + ' this week');
+    if (r.rank.all) bits.push('#' + r.rank.all + ' all time');
+    if (bits.length) ui.resultsBest.textContent = (ui.resultsBest.textContent.trim() ? ui.resultsBest.textContent.trim() + ' · ' : '') + 'Leaderboard: ' + bits.join(', ');
+  }).catch(() => {});
 }
 
 export function activeProfile() {
-  return store.profiles[store.activeId] || null;
+  return tester || account?.profile || null;
 }
+export function accountName() { return tester ? null : account?.name || null; }
 export function saveSetting(key, value) {
   const p = activeProfile();
   if (!p) return;
@@ -129,7 +178,7 @@ export function recordRun({ won, score, coins, distance, time, difficulty, stars
     distance: Math.max(prev.distance, distance),
     score: Math.max(prev.score, score),
     cleared: prev.cleared || won,
-    stars: Math.max(prev.stars || 0, stars), // V13: best stars per difficulty
+    stars: Math.max(prev.stars || 0, stars),
     time: won ? (prev.time == null ? time : Math.min(prev.time, time)) : prev.time
   };
   p.lastPlayed = new Date().toISOString();
@@ -138,62 +187,14 @@ export function recordRun({ won, score, coins, distance, time, difficulty, stars
   return better;
 }
 
-// Save code: versioned, base64 JSON with a short checksum so typos are caught.
-function checksum(text) {
-  let h = 0;
-  for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) >>> 0;
-  return h.toString(36).slice(-4);
-}
-// V14: JS2 codes add campaign progress. JS1 codes (V7-V13) still load and are migrated.
-function exportCode(p) {
-  const json = JSON.stringify({ v: 3, name: p.name, settings: p.settings, stats: p.stats, progress: ensureProgress(p), created: p.created });
-  const body = btoa(unescape(encodeURIComponent(json)));
-  return 'JS3-' + body + '-' + checksum(body); // V15: JS3 carries the whole campaign
-}
-function importCode(code) {
-  const m = String(code).trim().match(/^JS([123])-([A-Za-z0-9+/=]+)-([a-z0-9]{1,4})$/);
-  if (!m || checksum(m[2]) !== m[3]) throw new Error('That save code is incomplete or mistyped.');
-  const data = JSON.parse(decodeURIComponent(escape(atob(m[2]))));
-  const p = blankProfile(cleanName(data.name) || 'Soldier');
-  p.created = data.created || p.created;
-  p.settings = { difficulty: DIFFS.includes(data.settings?.difficulty) ? data.settings.difficulty : 'medium', leakWarningSeen: data.settings?.leakWarningSeen === true };
-  const st = data.stats || {};
-  p.stats = {
-    runs: +st.runs || 0, wins: +st.wins || 0, totalCoins: +st.totalCoins || 0,
-    best: Object.fromEntries(DIFFS.filter(d => st.best?.[d]).map(d => [d, {
-      distance: +st.best[d].distance || 0, score: +st.best[d].score || 0,
-      cleared: !!st.best[d].cleared, time: st.best[d].time == null ? null : +st.best[d].time,
-      stars: Math.max(0, Math.min(3, Math.floor(+st.best[d].stars || 0)))
-    }]))
-  };
-  p.progress = m[1] !== '1' && data.progress
-    ? Object.fromEntries(DIFFS.map(d => [d, cleanProgress(data.progress[d])]))
-    : Object.fromEntries(DIFFS.map(d => [d, migrateProgress(p.stats.best[d])]));
-  // Replace an existing profile with the same name instead of duplicating it.
-  const same = Object.values(store.profiles).find(x => x.name.toLowerCase() === p.name.toLowerCase());
-  if (same) { p.id = same.id; }
-  store.profiles[p.id] = p;
-  store.activeId = p.id;
-  persist();
-  return p;
-}
-
-function fmtTime(t) {
-  if (t == null) return '';
-  const m = Math.floor(t / 60), s = Math.floor(t % 60);
-  return m + ':' + String(s).padStart(2, '0');
-}
 function render() {
   const p = activeProfile();
-  const list = Object.values(store.profiles).sort((a, b) => a.name.localeCompare(b.name));
-  ui.profileSelect.replaceChildren(
-    ...list.map(x => new Option(x.name, x.id, false, x.id === store.activeId)),
-    new Option('Play as guest (no saving)', '', false, !p)
-  );
-  ui.profileDelete.hidden = !p;
-  ui.profileExport.disabled = !p;
+  ui.acctOut.hidden = !!(account || tester);
+  ui.acctIn.hidden = !(account || tester);
+  ui.acctLabel.textContent = tester ? 'Tester (local only)' : account?.name || '';
+  ui.acctSignout.hidden = !!tester;
   if (!p) {
-    ui.profileStats.textContent = 'Guest: runs are not saved. Create a profile to keep your bests.';
+    ui.profileStats.textContent = 'Playing as a guest: progress lasts until you close this tab. Create an account to save it and join the leaderboards.';
     return;
   }
   ensureProgress(p);
@@ -203,89 +204,97 @@ function render() {
     const stars = Object.values(pr.levels).reduce((n, l) => n + l.stars, 0);
     const zone = ['Forest', 'Desert', 'Tundra', 'Volcano', 'Space', 'Alien City'][Math.floor((pr.unlocked - 1) / 6)];
     const open = pr.finished ? 'Campaign complete' + (pr.ng ? ' · NG+' : '') : zone + ' ' + (pr.unlocked % 6 === 0 ? 'boss' : 'L' + (((pr.unlocked - 1) % 6) + 1)) + ' open';
-    return label + ' · ' + open + ' · ★' + stars + ' · ' + pr.coins + ' coins · ' + pr.weapons.length + ' weapons';
+    return label + ' · ' + open + ' · ★' + stars + ' · ' + pr.coins + ' coins';
   });
-  ui.profileStats.textContent = rows.join('   ') + '   ·   Runs ' + p.stats.runs;
+  ui.profileStats.textContent = rows.join('\n') + '\nRuns ' + p.stats.runs;
 }
-function flash(text) {
+function flash(text, keep = 5000) {
   ui.profileNote.textContent = text;
   clearTimeout(flash.t);
-  flash.t = setTimeout(() => { ui.profileNote.textContent = ''; }, 4000);
+  flash.t = setTimeout(() => { ui.profileNote.textContent = ''; }, keep);
 }
 
-// V17: tester mode (?unlock=all). Switches to a separate 'Tester' profile, so a player's own progress
-// is untouched, and opens every level and weapon on every difficulty, with coins for tiers and upgrades.
+// The sign-in token ran out. This browser keeps the unsent save; signing in again as the same avatar sends it.
+function expire() {
+  account = null; setToken(null);
+  render(); onChange(null);
+  flash('Your sign-in expired. Sign in again to keep saving online.', 10000);
+}
+function signedIn(name, profile, dirty = false) {
+  account = { name, profile, dirty };
+  writeLocal(ACCOUNT_KEY, { name, save: saveOf(profile), dirty });
+  render(); onChange(profile);
+  if (dirty) push();
+}
+async function signIn(action) {
+  const name = ui.acctName.value.trim(), password = ui.acctPass.value;
+  if (!name || !password) { flash('Enter an avatar name and a password.'); return; }
+  ui.acctForm.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    const r = await api('account', { method: 'POST', body: { action, name, password }, auth: false });
+    setToken(r.token);
+    ui.acctPass.value = '';
+    if (action === 'signup') {
+      // A guest who has been playing keeps what they earned this session.
+      const guest = Object.keys(guestProgress).length ? guestProgress : null;
+      const p = fromSave(r.name, { settings: { difficulty: ui.difficulty.value } }, guest);
+      signedIn(r.name, p, true);
+      flash('Account created. Your progress now saves online.');
+    } else {
+      const cached = readLocal(ACCOUNT_KEY); // changes made here that never reached the server win
+      if (cached?.dirty && String(cached.name).toLowerCase() === r.name.toLowerCase()) signedIn(r.name, fromSave(r.name, cached.save), true);
+      else signedIn(r.name, fromSave(r.name, r.save));
+      flash('Welcome back, ' + r.name + '.');
+    }
+  } catch (err) {
+    flash(err.message || 'Could not reach the server. Check your connection.');
+  } finally {
+    ui.acctForm.querySelectorAll('button').forEach(b => { b.disabled = false; });
+  }
+}
+async function signOut() {
+  await push();
+  account = null; setToken(null); writeLocal(ACCOUNT_KEY, null);
+  for (const d of Object.keys(guestProgress)) delete guestProgress[d];
+  render(); onChange(null);
+  flash('Signed out.');
+}
+
+// V17: tester mode (?unlock=all). A separate local 'Tester' profile, so a player's own save is untouched,
+// with every level and weapon open on every difficulty and coins for tiers and upgrades. Never posts scores.
 export function unlockAll() {
-  let p = Object.values(store.profiles).find(x => x.name === 'Tester');
-  if (!p) { p = blankProfile('Tester'); store.profiles[p.id] = p; }
-  store.activeId = p.id;
-  ensureProgress(p);
+  tester = fromSave('Tester', readLocal(TESTER_KEY));
   for (const d of DIFFS) {
-    const pr = p.progress[d];
+    const pr = tester.progress[d];
     pr.unlocked = LEVEL_COUNT; pr.weapons = [...KNOWN_WEAPONS];
     for (const w of BOSS_WEAPONS) pr.tiers[w] = Math.max(1, pr.tiers[w] || 0);
     pr.uniforms = [...KNOWN_UNIFORMS]; pr.coins = Math.max(pr.coins, 50000);
   }
-  persist(); render(); onChange(p);
-  flash('Tester mode: every level and weapon is open, with 50,000 coins for tiers and upgrades.');
-  return p;
+  persist(); render(); onChange(tester);
+  flash('Tester mode: every level and weapon is open, with 50,000 coins. Nothing here is saved online.', 8000);
+  return tester;
 }
+
 export function initProfiles(uiRefs, changed) {
   ui = uiRefs; onChange = changed;
-  load();
-  if (store.activeId && !store.profiles[store.activeId]) store.activeId = null;
+  const cached = readLocal(ACCOUNT_KEY);
+  if (cached?.name && getToken()) {
+    account = { name: cached.name, profile: fromSave(cached.name, cached.save), dirty: !!cached.dirty };
+    // Bring in the server copy unless this browser has changes the server has not seen yet.
+    if (account.dirty) push();
+    else api('save').then(r => {
+      if (!account || account.dirty || !r?.save) return;
+      account.profile = fromSave(account.name, r.save);
+      writeLocal(ACCOUNT_KEY, { name: account.name, save: r.save, dirty: false });
+      render(); onChange(account.profile);
+    }).catch(err => { if (err.status === 401) expire(); });
+  }
   render();
   onChange(activeProfile());
 
-  ui.profileSelect.addEventListener('change', e => {
-    store.activeId = e.target.value || null;
-    persist(); render(); onChange(activeProfile());
-  });
-  ui.profileForm.addEventListener('submit', e => {
-    e.preventDefault();
-    const name = cleanName(ui.profileName.value);
-    if (!name) { flash('Pick a call sign: letters, numbers, spaces.'); return; }
-    if (Object.values(store.profiles).some(x => x.name.toLowerCase() === name.toLowerCase())) {
-      flash('That call sign is already on this device.'); return;
-    }
-    const p = blankProfile(name);
-    p.settings.difficulty = ui.difficulty.value;
-    store.profiles[p.id] = p;
-    store.activeId = p.id;
-    ui.profileName.value = '';
-    flash(persist() ? 'Profile created. Progress saves automatically.' : 'Created, but this browser blocks saving.');
-    render(); onChange(p);
-  });
-  ui.profileDelete.addEventListener('click', () => {
-    const p = activeProfile();
-    if (!p) return;
-    if (ui.profileDelete.dataset.armed !== '1') {
-      ui.profileDelete.dataset.armed = '1';
-      ui.profileDelete.textContent = 'Confirm delete';
-      setTimeout(() => { ui.profileDelete.dataset.armed = ''; ui.profileDelete.textContent = 'Delete'; }, 3000);
-      return;
-    }
-    delete store.profiles[p.id];
-    store.activeId = null;
-    ui.profileDelete.dataset.armed = ''; ui.profileDelete.textContent = 'Delete';
-    persist(); render(); onChange(null);
-    flash('Profile deleted from this device.');
-  });
-  ui.profileExport.addEventListener('click', async () => {
-    const p = activeProfile();
-    if (!p) return;
-    const code = exportCode(p);
-    ui.profileCode.value = code;
-    ui.profileTransfer.open = true;
-    try { await navigator.clipboard.writeText(code); flash('Save code copied. Paste it on another device.'); }
-    catch { ui.profileCode.select(); flash('Save code shown below. Copy it to move this profile.'); }
-  });
-  ui.profileImport.addEventListener('click', () => {
-    try {
-      const p = importCode(ui.profileCode.value);
-      ui.profileCode.value = '';
-      render(); onChange(p);
-      flash('Loaded ' + p.name + '.');
-    } catch (err) { flash(err.message || 'Could not read that save code.'); }
-  });
+  ui.acctForm.addEventListener('submit', e => { e.preventDefault(); signIn('login'); });
+  ui.acctSignup.addEventListener('click', () => signIn('signup'));
+  ui.acctSignout.addEventListener('click', signOut);
+  addEventListener('pagehide', () => push(true));
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') push(true); });
 }

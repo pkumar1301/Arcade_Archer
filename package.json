@@ -1,0 +1,6 @@
+{
+  "name": "jungle-soldier",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" }
+}
