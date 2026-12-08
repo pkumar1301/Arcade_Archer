@@ -1,7 +1,7 @@
 // Sends the sign-in / verification code emails. Works with either service, picked by which key is set:
 //   RESEND_API_KEY  (resend.com; needs a verified domain to email players)
 //   BREVO_API_KEY   (brevo.com; can send from one verified address, no domain needed)
-// MAIL_FROM is the sender address, e.g. "Jungle Soldier <codes@yourdomain.com>".
+// MAIL_FROM is the sender address, e.g. "Strike Commando <codes@yourdomain.com>".
 // MAIL_DEV_LOG=1 prints codes to the server log instead (local testing only).
 import { HttpError } from './_lib.js';
 
@@ -9,14 +9,14 @@ export const mailReady = () => !!(process.env.MAIL_DEV_LOG === '1' || ((process.
 export const devOutbox = [];
 
 const PURPOSE = {
-  login: 'Here is your code to sign in to Jungle Soldier',
-  signup: 'Here is your code to finish creating your Jungle Soldier account',
-  link: 'Here is your code to add this email to your Jungle Soldier account'
+  login: 'Here is your code to sign in to Strike Commando',
+  signup: 'Here is your code to finish creating your Strike Commando account',
+  link: 'Here is your code to add this email to your Strike Commando account'
 };
 
 export async function sendCode(to, code, purpose, name) {
   if (!mailReady()) throw new HttpError(503, 'Email sign-in is not switched on yet. Use your password for now.');
-  const subject = 'Your Jungle Soldier code: ' + code;
+  const subject = 'Your Strike Commando code: ' + code;
   const lead = PURPOSE[purpose] + (name ? ' (avatar: ' + name + ')' : '') + '.';
   const text = lead + '\n\n' + code + '\n\nIt expires in 10 minutes. If you did not ask for it, ignore this email.';
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -36,7 +36,7 @@ export async function sendCode(to, code, purpose, name) {
     const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
     r = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST', headers: { 'api-key': process.env.BREVO_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ sender: m ? { name: m[1] || 'Jungle Soldier', email: m[2] } : { name: 'Jungle Soldier', email: from.trim() }, to: [{ email: to }], subject, textContent: text, htmlContent: html })
+      body: JSON.stringify({ sender: m ? { name: m[1] || 'Strike Commando', email: m[2] } : { name: 'Strike Commando', email: from.trim() }, to: [{ email: to }], subject, textContent: text, htmlContent: html })
     });
   }
   if (!r.ok) {
