@@ -1,4 +1,6 @@
-# Jungle Soldier
+# Strike Commando
+
+Play at https://strike-commando.vercel.app (formerly Jungle Soldier).
 
 A browser run-and-gun game in 3D: 36 stages across six zones, from the jungle to the Alien City, with a Quartermaster, 16 weapons, soldier upgrades and New Game+.
 
@@ -29,7 +31,7 @@ Players create an account to save their progress online and post scores to the l
 | `SESSION_SECRET` | Long random string that signs sign-in tokens. Changing it signs everyone out |
 | `ADMIN_KEY` | Password for `/admin.html` (feedback inbox) |
 | `RESEND_API_KEY` or `BREVO_API_KEY` | Email service for sign-in codes (one of them) |
-| `MAIL_FROM` | Sender, e.g. `Jungle Soldier <codes@yourdomain.com>` |
+| `MAIL_FROM` | Sender, e.g. `Strike Commando <codes@yourdomain.com>` |
 
 Without an email service, password accounts work and the email options say they are not switched on yet.
 

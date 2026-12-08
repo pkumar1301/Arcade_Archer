@@ -13,7 +13,7 @@ import { handler, body, redis, pipeline, rateLimit, clientIp, cleanName, nameKey
 import { isOffensive } from './_names.js';
 import { sendCode } from './_mail.js';
 
-const RESERVED = new Set(['tester', 'guest', 'admin', 'administrator', 'moderator', 'system', 'claude', 'support', 'official', 'jungle soldier']);
+const RESERVED = new Set(['tester', 'guest', 'admin', 'administrator', 'moderator', 'system', 'claude', 'support', 'official', 'jungle soldier', 'strike commando']);
 const CODE_TTL = 600, CODE_TRIES = 5;
 
 function checkName(name) {
