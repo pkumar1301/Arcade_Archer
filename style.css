@@ -288,3 +288,32 @@ button:disabled{opacity:.45;cursor:default}
 #game.dusted::after{content:"";position:absolute;inset:0;pointer-events:none;z-index:4;
   background:radial-gradient(ellipse at 50% 55%,#c8955044 0%,#b98446d9 55%,#8a5a2cf2 100%);animation:dustfade 3s ease-out forwards}
 @keyframes dustfade{0%{opacity:1}70%{opacity:.85}100%{opacity:.2}}
+
+/* Accounts, leaderboards and feedback */
+[hidden]{display:none!important}
+#acctForm{margin:0}
+.overlay{position:absolute;inset:0;z-index:12;display:flex;align-items:center;justify-content:center;padding:14px;background:#03080cd9;color:#fff1c5;font:500 14px system-ui,sans-serif}
+.overlay button.ghost{margin:0;padding:8px 16px;background:transparent;color:#edc478;border:1px solid #edc47888;box-shadow:none}
+.lb-panel{width:min(720px,96vw)}
+.qm-tabs button[aria-pressed=true],.lb-periods button[aria-pressed=true]{background:linear-gradient(180deg,#ffe9a8,#edc478);color:#15281f}
+.lb-filters{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.overlay select,.overlay input,.overlay textarea{background:#0a1420;color:#fff;border:1px solid #22d3ee66;padding:7px 10px;font:inherit;border-radius:6px}
+.lb-periods{display:flex;gap:6px;flex-wrap:wrap}.lb-periods button{margin:0;padding:6px 12px;border-radius:999px;background:#0a1420;color:#cfe3ea;border:1px solid #22d3ee55;box-shadow:none;font-size:11px}
+.lb-table{overflow:auto;min-height:180px;max-height:52vh;border:1px solid #edc47833;border-radius:6px}
+.lb-table table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.lb-table th{position:sticky;top:0;background:#0b1a14;text-align:left;padding:8px 12px;font:700 11px system-ui,sans-serif;letter-spacing:.14em;color:#edc478}
+.lb-table td{padding:7px 12px;border-top:1px solid #ffffff12}.lb-table td:last-child,.lb-table th:last-child{text-align:right}
+.lb-table tr.you td{background:#edc47826;color:#fff;font-weight:700}
+#lbNote,#fbNote{margin:0;color:#9fc3cf;min-height:1.4em}
+.fb-panel{width:min(560px,96vw)}.fb-panel textarea{width:100%;box-sizing:border-box;resize:vertical}.fb-panel input#fbContact{width:100%;box-sizing:border-box}
+.fb-rating{border:0;padding:0;margin:0;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.fb-rating legend{float:left;margin-right:8px}
+#menuBoards,#menuFeedback{background:#182c26;color:#fbf3d5;border:1px solid #f0cc8177;padding:7px 13px}
+#menuBoards:hover,#menuFeedback:hover,#mapButton:hover{background:#22402f}
+#profileStats{white-space:pre-line}
+.acct-hint{margin:2px 0 6px;color:#9fc3cf;font-size:12px}
+.acct-links{margin:0 0 6px;display:flex;gap:14px;flex-wrap:wrap}
+.acct-links button,.linkish{margin:0;padding:0;background:none;border:0;box-shadow:none;color:#edc478;font:600 12px system-ui,sans-serif;letter-spacing:0;text-transform:none;text-decoration:underline;cursor:pointer;border-radius:0}
+.acct-links button:hover,.linkish:hover{background:none;color:#fff2bf}
+.email-ask{padding:8px 10px;border:1px dashed #edc47877;border-radius:8px;background:#edc4780d}
+#pwBox summary{cursor:pointer;color:#9fc3cf;font-size:12px}
+#acctEmail{min-width:220px}
