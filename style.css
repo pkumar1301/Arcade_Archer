@@ -317,3 +317,6 @@ button:disabled{opacity:.45;cursor:default}
 .email-ask{padding:8px 10px;border:1px dashed #edc47877;border-radius:8px;background:#edc4780d}
 #pwBox summary{cursor:pointer;color:#9fc3cf;font-size:12px}
 #acctEmail{min-width:220px}
+/* Title on one line */
+#menu h1{white-space:nowrap;font-size:clamp(40px,min(7.2vw,12vh),108px);line-height:1;padding-bottom:.08em;letter-spacing:-.04em}
+@media(max-height:980px){#menu h1{font-size:clamp(38px,min(6.6vw,10vh),92px)}}
